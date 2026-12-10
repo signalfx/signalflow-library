@@ -1,6 +1,6 @@
 DEFAULT_RESOLUTION = 60000
 
-DEFAULT_ALLOW_MISSING = ['thousandeyes.test.name', 'thousandeyes.source.agent.name']
+DEFAULT_ALLOW_MISSING = ['thousandeyes.test.name', 'thousandeyes.source.agent.name', 'thousandeyes.account.id']
 
 MAX_ALLOWED_CONSECUTIVE = 10
 
@@ -11,6 +11,7 @@ def get_group_by(use_location=False):
         'thousandeyes.test.id',
         'thousandeyes.test.name',
         'thousandeyes.test.type',
+        'thousandeyes.account.id',
     ]
     if use_location is True:
         return group_by + ['thousandeyes.source.agent.id', 'thousandeyes.source.agent.name']

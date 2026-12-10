@@ -196,29 +196,6 @@ def mean_std_annotations(summary, fire_bot, fire_top, clear_bot, clear_top,
                       'sf_streamLabel': condition_stream_label(condition_identifier)})]
 
 
-def static_annotations(summary, threshold_stream, orientation, fire_lasting, condition_identifier):
-    if condition_identifier is None:
-        return [annotate(summary, 'signal', {'sfui_streamType': 'signal'}),
-                annotate(threshold_stream, 'static threshold', {'sfui_streamType': 'threshold',
-                                                                 'sfui_state': 'fire',
-                                                                 'sfui_orientation': orientation,
-                                                                 'sfui_trigger': 'outside'})]
-    return [annotate(summary, 'signal', {'sfui_streamType': 'signal',
-                                         'sfui_conditionIdentifier': condition_identifier}),
-            annotate(threshold_stream, 'static threshold',
-                     {'sfui_streamType': 'threshold',
-                      'sfui_state': 'fire',
-                      'sfui_orientation': orientation,
-                      'sfui_trigger': 'outside',
-                      'sfui_conditionIdentifier': condition_identifier}),
-            annotate(condition_stream(summary, threshold_stream, threshold_stream, orientation,
-                                      fire_lasting),
-                     condition_stream_label(condition_identifier),
-                     {'sfui_streamType': 'condition',
-                      'sfui_conditionIdentifier': condition_identifier,
-                      'sf_streamLabel': condition_stream_label(condition_identifier)})]
-
-
 h = streams.h
 n_period_trimmed_mean = streams.n_period_trimmed_mean
 n_period_trimmed_threshold = streams.n_period_trimmed_threshold
@@ -236,7 +213,7 @@ def growth_rate_conditions(stream, window_to_compare=duration('15m'),
                            clear_growth_rate_threshold=0.1,
                            discard_historical_outliers=True, orientation='above',
                            _alert_type='against-periods', _detector_type=None,
-                           condition_identifier=None):
+                           condition_identifier=None, signal_label=None):
     window_to_compare_dur = duration(window_to_compare)
     space_between_windows_dur = duration(space_between_windows)
     assert fire_growth_rate_threshold >= clear_growth_rate_threshold, {
@@ -273,7 +250,8 @@ def growth_rate_conditions(stream, window_to_compare=duration('15m'),
         'orientation': orientation,
         'annotations': growth_rate_annotations(summary, fb, ft, cb, ct, orientation,
                                                condition_identifier),
-        'event_annotations': event_annotations
+        'event_annotations': event_annotations,
+        'incident_information': build_incident_information(condition_identifier, signal_label)
     }
 
 
@@ -298,6 +276,13 @@ def detector_growth_rate(stream, window_to_compare=duration('15m'),
     return detect_from_conditions(c, auto_resolve_after=auto_resolve_after)
 
 
+def build_incident_information(condition_identifier, signal_label):
+    if condition_identifier is not None and signal_label is not None:
+        return '{"selectedIdentifiers":["' + signal_label + '"],"conditionIdentifier":"' + \
+               condition_identifier + '"}'
+    return None
+
+
 def mean_std_conditions(stream, window_to_compare=duration('15m'),
                         space_between_windows=duration('1w'),
                         num_windows=4, fire_num_stddev=3, clear_num_stddev=2.5,
@@ -305,7 +290,7 @@ def mean_std_conditions(stream, window_to_compare=duration('15m'),
                         calculation_mode='across',
                         _alert_type='against-periods', _detector_type=None,
                         attempt_threshold=None, fire_lasting=None,
-                        condition_identifier=None):
+                        condition_identifier=None, signal_label=None):
     space_between_windows_dur = duration(space_between_windows)
     window_to_compare_dur = duration(window_to_compare)
     assert num_windows <= RECURSION_LIMIT, {
@@ -337,6 +322,7 @@ def mean_std_conditions(stream, window_to_compare=duration('15m'),
     event_annotations = {'current_window': str(window_to_compare_dur),
                          'alert_type': str(_alert_type),
                          'detector_type': str(_detector_type)}
+    incident_information = build_incident_information(condition_identifier, signal_label)
     return {
         'summary': summary,
         'fire_bot': fb,
@@ -347,7 +333,8 @@ def mean_std_conditions(stream, window_to_compare=duration('15m'),
         'orientation': orientation,
         'annotations': mean_std_annotations(summary, fb, upper_fire_threshold, cb, ct, orientation,
                                             fire_lasting, condition_identifier),
-        'event_annotations': event_annotations
+        'event_annotations': event_annotations,
+        'incident_information': incident_information
     }
 
 
@@ -374,165 +361,3 @@ def detector_mean_std(stream, window_to_compare=duration('15m'),
                             fire_lasting=fire_lasting,
                             condition_identifier=condition_identifier)
     return detect_from_conditions(c, auto_resolve_after=auto_resolve_after)
-
-
-def static_condition(stream, threshold_value, orientation='above', fire_lasting=None,
-                     condition_identifier=None):
-    assert orientation == 'above' or orientation == 'below', {
-        'orientation': orientation,
-        'sfui_errorKeys': ['orientation'],
-        'sfui_errorTemplate': "{{{orientation}}} is not supported for static conditions; use above or below."}
-    summary = stream
-    thresh = threshold(threshold_value)
-    return {
-        'summary': summary,
-        'fire_bot': thresh,
-        'clear_bot': thresh,
-        'clear_top': thresh,
-        'fire_top': thresh,
-        'fire_lasting': fire_lasting,
-        'orientation': orientation,
-        'annotations': static_annotations(summary, thresh, orientation, fire_lasting, condition_identifier),
-        'event_annotations': {'alert_type': 'static'}
-    }
-
-
-def fire_when_single(c):
-    assert c['orientation'] == 'above' or c['orientation'] == 'below', {
-        'orientation': c['orientation'],
-        'sfui_errorKeys': ['orientation'],
-        'sfui_errorTemplate': "Multi-condition detectors do not support {{{orientation}}} orientation."}
-    if c['orientation'] == 'above':
-        return when(c['summary'] > c['fire_top'], c['fire_lasting'])
-    elif c['orientation'] == 'below':
-        return when(c['summary'] < c['fire_bot'], c['fire_lasting'])
-
-
-def clear_when_single(c):
-    assert c['orientation'] == 'above' or c['orientation'] == 'below', {
-        'orientation': c['orientation'],
-        'sfui_errorKeys': ['orientation'],
-        'sfui_errorTemplate': "Multi-condition detectors do not support {{{orientation}}} orientation."}
-    if c['orientation'] == 'above':
-        return when(c['summary'] < c['clear_top'])
-    elif c['orientation'] == 'below':
-        return when(c['summary'] > c['clear_bot'])
-
-
-def cond(c):
-    return {'_kind': 'leaf', '_cond': c}
-
-
-def and_expr(items):
-    assert len(items) >= 2, {
-        'num_items': len(items),
-        'sfui_errorKeys': ['num_items'],
-        'sfui_errorTemplate': "and_expr requires at least 2 items, got {{{num_items}}}."}
-    return {'_kind': 'and', '_items': items}
-
-
-def or_expr(items):
-    assert len(items) >= 2, {
-        'num_items': len(items),
-        'sfui_errorKeys': ['num_items'],
-        'sfui_errorTemplate': "or_expr requires at least 2 items, got {{{num_items}}}."}
-    return {'_kind': 'or', '_items': items}
-
-
-def eval_fire(node):
-    if node['_kind'] == 'leaf':
-        return fire_when_single(node['_cond'])
-    elif node['_kind'] == 'and':
-        return eval_fire_and_chain(node['_items'], 0)
-    elif node['_kind'] == 'or':
-        return eval_fire_or_chain(node['_items'], 0)
-
-
-def eval_fire_and_chain(items, idx):
-    if idx >= len(items) - 1:
-        return eval_fire(items[idx])
-    return eval_fire(items[idx]) and eval_fire_and_chain(items, idx + 1)
-
-
-def eval_fire_or_chain(items, idx):
-    if idx >= len(items) - 1:
-        return eval_fire(items[idx])
-    return eval_fire(items[idx]) or eval_fire_or_chain(items, idx + 1)
-
-
-def eval_clear(node):
-    if node['_kind'] == 'leaf':
-        return clear_when_single(node['_cond'])
-    elif node['_kind'] == 'and':
-        return eval_clear_or_chain(node['_items'], 0)
-    elif node['_kind'] == 'or':
-        return eval_clear_and_chain(node['_items'], 0)
-
-
-def eval_clear_or_chain(items, idx):
-    if idx >= len(items) - 1:
-        return eval_clear(items[idx])
-    return eval_clear(items[idx]) or eval_clear_or_chain(items, idx + 1)
-
-
-def eval_clear_and_chain(items, idx):
-    if idx >= len(items) - 1:
-        return eval_clear(items[idx])
-    return eval_clear(items[idx]) and eval_clear_and_chain(items, idx + 1)
-
-
-def eval_annotations(node):
-    if node['_kind'] == 'leaf':
-        return node['_cond']['annotations']
-    return eval_annotations_chain(node['_items'], 0)
-
-
-def eval_annotations_chain(items, idx):
-    if idx >= len(items) - 1:
-        return eval_annotations(items[idx])
-    return eval_annotations(items[idx]) + eval_annotations_chain(items, idx + 1)
-
-
-def eval_event_annotations(node):
-    if node['_kind'] == 'leaf':
-        return node['_cond']['event_annotations']
-    return eval_event_annotations(node['_items'][0])
-
-
-def eval_non_static_event_annotations(node):
-    if node['_kind'] == 'leaf':
-        return node['_cond']['event_annotations']
-    return eval_non_static_event_annotations_chain(node['_items'], 0)
-
-
-def eval_non_static_event_annotations_chain(items, idx):
-    current = eval_non_static_event_annotations(items[idx])
-    if current['alert_type'] == 'static' and idx < len(items) - 1:
-        return eval_non_static_event_annotations_chain(items, idx + 1)
-    return current
-
-
-def merge_event_annotations(base, extra):
-    if extra is None:
-        return base
-    if base['alert_type'] == 'static':
-        return {'alert_type': base['alert_type'],
-                'sfui_incidentInformation': extra['sfui_incidentInformation']}
-    return {'current_window': base['current_window'],
-            'alert_type': base['alert_type'],
-            'detector_type': base['detector_type'],
-            'sfui_incidentInformation': extra['sfui_incidentInformation']}
-
-
-def detect_expr(expr, auto_resolve_after=None, event_annotations=None):
-    if event_annotations is None:
-        return detect(eval_fire(expr),
-                      eval_clear(expr),
-                      annotations=eval_annotations(expr),
-                      event_annotations=eval_event_annotations(expr),
-                      auto_resolve_after=auto_resolve_after)
-    return detect(eval_fire(expr),
-                  eval_clear(expr),
-                  annotations=eval_annotations(expr),
-                  event_annotations=merge_event_annotations(eval_non_static_event_annotations(expr), event_annotations),
-                  auto_resolve_after=auto_resolve_after)

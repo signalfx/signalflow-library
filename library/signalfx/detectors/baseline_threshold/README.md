@@ -11,8 +11,8 @@ The `detector` function has the following parameters. Parameters with no default
 |stream|stream|data being monitored|*None*|
 |trigger_type|string|how thresholds are derived from the baseline, one of 'stddev', 'percentage'|'stddev'|
 |orientation|string|specifies when the detector fires, one of 'above', 'below', 'out_of_band'|'above'|
-|fire_num_stddev|number|number of sample standard deviations from the baseline required to fire; used when `trigger_type='stddev'`|2|
-|clear_num_stddev|number|number of sample standard deviations from the baseline required to clear; used when `trigger_type='stddev'`|1|
+|fire_num_stddev|number|number of sample standard deviations from the baseline required to fire; used when `trigger_type='stddev'`|3|
+|clear_num_stddev|number|number of sample standard deviations from the baseline required to clear; used when `trigger_type='stddev'`|2.5|
 |fire_percentage|number|fraction of the baseline (e.g. 0.2 == 20%) required to fire; used when `trigger_type='percentage'`|0.2|
 |clear_percentage|number|fraction of the baseline (e.g. 0.1 == 10%) required to clear; used when `trigger_type='percentage'`|0.1|
 |auto_resolve_after|duration|if provided, duration after which to clear when the group drops from the schema or has value None|None|
@@ -43,9 +43,9 @@ baseline_threshold.detector(service_cpu).publish('cpu_detector') # uses default 
 baseline_threshold.detector(service_cpu, trigger_type='percentage',
   fire_percentage=0.20, clear_percentage=0.1).publish('cpu_growth_detector')
 
-# fire when cpu leaves a +/- 2 stddev band around its baseline
+# fire when cpu leaves a +/- 3 stddev band around its baseline
 baseline_threshold.detector(service_cpu, orientation='out_of_band',
-  fire_num_stddev=2, clear_num_stddev=1).publish('cpu_band_detector')
+  fire_num_stddev=3, clear_num_stddev=2.5).publish('cpu_band_detector')
 ~~~~~~~~~~~~~~~~~~~~
 
 #### Streams
@@ -60,6 +60,6 @@ s = data('cpu.utilization').mean()
 baseline, baseline_stddev = streams.baseline_stats(s)
 
 fire_bot, clear_bot, clear_top, fire_top = streams.stddev_thresholds(baseline,
-  baseline_stddev, 2, 1)
+  baseline_stddev, 3, 2.5)
 detect(s > fire_top, s < clear_top).publish()
 ~~~~~~~~~~~~~~~~~~~~

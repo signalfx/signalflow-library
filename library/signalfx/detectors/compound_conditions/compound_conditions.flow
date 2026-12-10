@@ -1,0 +1,332 @@
+from signalfx.detectors.against_periods import against_periods
+
+# Re-export the historical anomaly leaf so compound detector programs need only
+# import this module. The implementation remains owned by against_periods.
+mean_std_conditions = against_periods.mean_std_conditions
+growth_rate_conditions = against_periods.growth_rate_conditions
+
+
+def static_condition(stream, threshold_value, orientation='above', fire_lasting=None,
+                     condition_identifier=None, signal_label=None):
+    assert orientation == 'above' or orientation == 'below', {
+        'orientation': orientation,
+        'sfui_errorKeys': ['orientation'],
+        'sfui_errorTemplate': "{{{orientation}}} is not supported for static conditions; use above or below."}
+    summary = stream
+    thresh = threshold(threshold_value)
+    annotation_threshold = const(threshold_value)
+    fire_stream = when(summary > thresh if orientation == 'above' else summary < thresh,
+                       fire_lasting)
+    incident_information = against_periods.build_incident_information(condition_identifier, signal_label)
+    return {
+        'summary': summary,
+        'fire_bot': thresh,
+        'clear_bot': thresh,
+        'clear_top': thresh,
+        'fire_top': thresh,
+        'fire_lasting': fire_lasting,
+        'fire_stream': fire_stream,
+        'orientation': orientation,
+        'annotations': static_annotations(summary, annotation_threshold, orientation, fire_lasting,
+                                          condition_identifier),
+        'event_annotations': {'alert_type': 'static'},
+        'incident_information': incident_information
+    }
+
+
+def _threshold_annotation(threshold_stream, orientation, trigger, condition_identifier):
+    if condition_identifier is None:
+        return annotate(threshold_stream, 'static threshold', {'sfui_streamType': 'threshold',
+                                                                 'sfui_state': 'fire',
+                                                                 'sfui_orientation': orientation,
+                                                                 'sfui_trigger': trigger})
+    return annotate(threshold_stream, 'static threshold', {'sfui_streamType': 'threshold',
+                                                             'sfui_state': 'fire',
+                                                             'sfui_orientation': orientation,
+                                                             'sfui_trigger': trigger,
+                                                             'sfui_conditionIdentifier': condition_identifier})
+
+
+def _expression_threshold_annotations(thresholds, idx, condition_identifier):
+    if idx >= len(thresholds):
+        return []
+    threshold_spec = thresholds[idx]
+    return [_threshold_annotation(threshold_spec['stream'], threshold_spec['orientation'],
+                                  threshold_spec['trigger'], condition_identifier)] + \
+        _expression_threshold_annotations(thresholds, idx + 1, condition_identifier)
+
+
+def _expression_condition(stream, fire_condition, fire_lasting,
+                          condition_identifier, signal_label, thresholds):
+    incident_information = against_periods.build_incident_information(condition_identifier, signal_label)
+    fire_stream = when(fire_condition, fire_lasting)
+    condition_label = (against_periods.condition_stream_label(condition_identifier)
+                       if condition_identifier is not None else None)
+    base_annotations = ([annotate(stream, 'signal', {'sfui_streamType': 'signal'})]
+                        if condition_identifier is None
+                        else [annotate(stream, 'signal',
+                                       {'sfui_streamType': 'signal',
+                                        'sfui_conditionIdentifier': condition_identifier}),
+                              annotate(fire_stream, condition_label,
+                                       {'sfui_streamType': 'condition',
+                                        'sfui_conditionIdentifier': condition_identifier,
+                                        'sf_streamLabel': condition_label})])
+    return {
+        'summary': stream,
+        'clear_stream': not fire_stream,
+        'fire_lasting': fire_lasting,
+        'fire_stream': fire_stream,
+        'orientation': 'expression',
+        'annotations': base_annotations + _expression_threshold_annotations(thresholds, 0,
+                                                                             condition_identifier),
+        'event_annotations': {'alert_type': 'static'},
+        'incident_information': incident_information
+    }
+
+
+def static_expression_condition(stream, fire_condition, fire_lasting=None,
+                                condition_identifier=None, signal_label=None, thresholds=None):
+    # Preserve one condition's complete predicate so lasting is applied after its comparisons.
+    if thresholds is None:
+        return _expression_condition(stream, fire_condition, fire_lasting,
+                                     condition_identifier, signal_label, [])
+    return _expression_condition(stream, fire_condition, fire_lasting,
+                                 condition_identifier, signal_label, thresholds)
+
+
+def static_range_condition(stream, lower_threshold, upper_threshold, threshold_mode,
+                           fire_lasting=None, condition_identifier=None, signal_label=None):
+    is_out_of_band = threshold_mode == 'out_of_band'
+    is_within_range = threshold_mode == 'within_range'
+    assert is_out_of_band or is_within_range, {
+        'threshold_mode': threshold_mode,
+        'sfui_errorKeys': ['threshold_mode'],
+        'sfui_errorTemplate': "{{{threshold_mode}}} is not a supported range condition; use out_of_band or within_range."}
+    lower = threshold(lower_threshold)
+    upper = threshold(upper_threshold)
+    if is_out_of_band:
+        fire_condition = (stream > upper) or (stream < lower)
+        trigger = 'outside'
+        lower_orientation = 'below'
+        upper_orientation = 'above'
+    else:
+        fire_condition = (stream >= lower) and (stream <= upper)
+        trigger = 'inside'
+        lower_orientation = 'above'
+        upper_orientation = 'below'
+    range_thresholds = [
+        {'stream': const(lower_threshold), 'orientation': lower_orientation, 'trigger': trigger},
+        {'stream': const(upper_threshold), 'orientation': upper_orientation, 'trigger': trigger},
+    ]
+    return _expression_condition(stream, fire_condition, fire_lasting,
+                                 condition_identifier, signal_label, range_thresholds)
+
+
+def static_annotations(summary, threshold_stream, orientation, fire_lasting, condition_identifier):
+    if condition_identifier is None:
+        return [annotate(summary, 'signal', {'sfui_streamType': 'signal'}),
+                annotate(threshold_stream, 'static threshold', {'sfui_streamType': 'threshold',
+                                                                 'sfui_state': 'fire',
+                                                                 'sfui_orientation': orientation,
+                                                                 'sfui_trigger': 'outside'})]
+    condition_label = against_periods.condition_stream_label(condition_identifier)
+    return [annotate(summary, 'signal', {'sfui_streamType': 'signal',
+                                         'sfui_conditionIdentifier': condition_identifier}),
+            annotate(threshold_stream, 'static threshold',
+                     {'sfui_streamType': 'threshold',
+                      'sfui_state': 'fire',
+                      'sfui_orientation': orientation,
+                      'sfui_trigger': 'outside',
+                      'sfui_conditionIdentifier': condition_identifier}),
+            annotate(against_periods.condition_stream(summary, threshold_stream, threshold_stream,
+                                                       orientation, fire_lasting),
+                     condition_label,
+                     {'sfui_streamType': 'condition',
+                      'sfui_conditionIdentifier': condition_identifier,
+                      'sf_streamLabel': condition_label})]
+
+
+def fire_when_single(c):
+    if c['orientation'] == 'expression':
+        return c['fire_stream']
+    if c['event_annotations']['alert_type'] == 'static':
+        return c['fire_stream']
+    assert c['orientation'] == 'above' or c['orientation'] == 'below' or c['orientation'] == 'out_of_band', {
+        'orientation': c['orientation'],
+        'sfui_errorKeys': ['orientation'],
+        'sfui_errorTemplate': "Unsupported {{{orientation}}} orientation for a historical condition."}
+    if c['orientation'] == 'above':
+        return when(c['summary'] > c['fire_top'], c['fire_lasting'])
+    elif c['orientation'] == 'below':
+        return when(c['summary'] < c['fire_bot'], c['fire_lasting'])
+    elif c['orientation'] == 'out_of_band':
+        return when((c['summary'] > c['fire_top']) or (c['summary'] < c['fire_bot']),
+                    c['fire_lasting'])
+
+
+def clear_when_single(c):
+    if c['orientation'] == 'expression':
+        return c['clear_stream']
+    assert c['orientation'] == 'above' or c['orientation'] == 'below' or c['orientation'] == 'out_of_band', {
+        'orientation': c['orientation'],
+        'sfui_errorKeys': ['orientation'],
+        'sfui_errorTemplate': "Unsupported {{{orientation}}} orientation for a historical condition."}
+    if c['event_annotations']['alert_type'] == 'static':
+        return not c['fire_stream']
+    if c['orientation'] == 'above':
+        return when(c['summary'] < c['clear_top'])
+    elif c['orientation'] == 'below':
+        return when(c['summary'] > c['clear_bot'])
+    elif c['orientation'] == 'out_of_band':
+        return when((c['summary'] < c['clear_top']) and (c['summary'] > c['clear_bot']))
+
+
+def cond(c):
+    return {'_kind': 'leaf', '_cond': c}
+
+
+def and_expr(items):
+    assert len(items) >= 2, {
+        'num_items': len(items),
+        'sfui_errorKeys': ['num_items'],
+        'sfui_errorTemplate': "and_expr requires at least 2 items, got {{{num_items}}}."}
+    return {'_kind': 'and', '_items': items}
+
+
+def or_expr(items):
+    assert len(items) >= 2, {
+        'num_items': len(items),
+        'sfui_errorKeys': ['num_items'],
+        'sfui_errorTemplate': "or_expr requires at least 2 items, got {{{num_items}}}."}
+    return {'_kind': 'or', '_items': items}
+
+
+def eval_fire(node):
+    if node['_kind'] == 'leaf':
+        return fire_when_single(node['_cond'])
+    elif node['_kind'] == 'and':
+        return eval_fire_and_chain(node['_items'], 0)
+    elif node['_kind'] == 'or':
+        return eval_fire_or_chain(node['_items'], 0)
+
+
+def eval_fire_and_chain(items, idx):
+    if idx >= len(items) - 1:
+        return eval_fire(items[idx])
+    return eval_fire(items[idx]) and eval_fire_and_chain(items, idx + 1)
+
+
+def eval_fire_or_chain(items, idx):
+    if idx >= len(items) - 1:
+        return eval_fire(items[idx])
+    return eval_fire(items[idx]) or eval_fire_or_chain(items, idx + 1)
+
+
+def eval_clear(node):
+    if node['_kind'] == 'leaf':
+        return clear_when_single(node['_cond'])
+    elif node['_kind'] == 'and':
+        return eval_clear_or_chain(node['_items'], 0)
+    elif node['_kind'] == 'or':
+        return eval_clear_and_chain(node['_items'], 0)
+
+
+def eval_clear_or_chain(items, idx):
+    if idx >= len(items) - 1:
+        return eval_clear(items[idx])
+    return eval_clear(items[idx]) or eval_clear_or_chain(items, idx + 1)
+
+
+def eval_clear_and_chain(items, idx):
+    if idx >= len(items) - 1:
+        return eval_clear(items[idx])
+    return eval_clear(items[idx]) and eval_clear_and_chain(items, idx + 1)
+
+
+def has_out_of_band_condition(node):
+    if node['_kind'] == 'leaf':
+        return node['_cond']['orientation'] == 'out_of_band'
+    return has_out_of_band_condition_chain(node['_items'], 0)
+
+
+def has_out_of_band_condition_chain(items, idx):
+    if idx >= len(items):
+        return False
+    return has_out_of_band_condition(items[idx]) or has_out_of_band_condition_chain(items, idx + 1)
+
+
+def eval_annotations(node):
+    if node['_kind'] == 'leaf':
+        return node['_cond']['annotations']
+    return eval_annotations_chain(node['_items'], 0)
+
+
+def eval_annotations_chain(items, idx):
+    if idx >= len(items) - 1:
+        return eval_annotations(items[idx])
+    return eval_annotations(items[idx]) + eval_annotations_chain(items, idx + 1)
+
+
+def eval_first_event_annotations(node):
+    if node['_kind'] == 'leaf':
+        return node['_cond']['event_annotations']
+    return eval_first_event_annotations(node['_items'][0])
+
+
+def eval_event_annotations(node):
+    if node['_kind'] == 'leaf':
+        return node['_cond']['event_annotations'], node['_cond']['incident_information']
+    base, fragments = eval_event_annotations_chain(node['_items'], 0)
+    return base, fragments
+
+
+def eval_event_annotations_chain(items, idx):
+    current_base, current_fragment = eval_event_annotations(items[idx])
+    if idx >= len(items) - 1:
+        return current_base, current_fragment
+    next_base, next_fragments = eval_event_annotations_chain(items, idx + 1)
+    if current_fragment is None:
+        fragments = next_fragments
+    elif next_fragments is None:
+        fragments = current_fragment
+    else:
+        fragments = current_fragment + ',' + next_fragments
+    if current_base['alert_type'] == 'static':
+        return next_base, fragments
+    return current_base, fragments
+
+
+def merge_incident_information(base, incident_information):
+    if base['alert_type'] == 'static':
+        return {'alert_type': base['alert_type'],
+                'sfui_incidentInformation': incident_information}
+    return {'current_window': base['current_window'],
+            'alert_type': base['alert_type'],
+            'detector_type': base['detector_type'],
+            'sfui_incidentInformation': incident_information}
+
+
+def detect_expr(expr, auto_resolve_after=None):
+    base_event_annotations, incident_information = eval_event_annotations(expr)
+    if incident_information is not None:
+        final_event_annotations = merge_incident_information(
+            base_event_annotations,
+            '[' + incident_information + ']'
+        )
+    else:
+        final_event_annotations = eval_first_event_annotations(expr)
+    if has_out_of_band_condition(expr):
+        # Out-of-band historical conditions clear as soon as their clear predicate is true,
+        # even while the duration-filtered fire stream still reflects the preceding window.
+        # This matches against_periods.detect_from_conditions and avoids delayed recovery.
+        return detect(eval_fire(expr),
+                      eval_clear(expr),
+                      mode='split',
+                      annotations=eval_annotations(expr),
+                      event_annotations=final_event_annotations,
+                      auto_resolve_after=auto_resolve_after)
+    return detect(eval_fire(expr),
+                  eval_clear(expr),
+                  annotations=eval_annotations(expr),
+                  event_annotations=final_event_annotations,
+                  auto_resolve_after=auto_resolve_after)

@@ -58,7 +58,7 @@ def threshold_annotations(stream, baseline, fire_bot, clear_bot, clear_top, fire
 
 
 def detector(stream, trigger_type='stddev', orientation='above',
-             fire_num_stddev=2, clear_num_stddev=1,
+             fire_num_stddev=3, clear_num_stddev=2.5,
              fire_percentage=0.2, clear_percentage=0.1,
              auto_resolve_after=None, fire_lasting=None):
     # Args:
@@ -68,9 +68,9 @@ def detector(stream, trigger_type='stddev', orientation='above',
     #       orientation (string): one of 'above', 'below', 'out_of_band'
     #           (optional, default='above')
     #       fire_num_stddev (number): standard deviations from baseline to fire,
-    #           used when trigger_type='stddev' (optional, default=2)
+    #           used when trigger_type='stddev' (optional, default=3)
     #       clear_num_stddev (number): standard deviations from baseline to clear,
-    #           used when trigger_type='stddev' (optional, default=1)
+    #           used when trigger_type='stddev' (optional, default=2.5)
     #       fire_percentage (number): fraction of baseline to fire, used when
     #           trigger_type='percentage' (optional, default=0.2)
     #       clear_percentage (number): fraction of baseline to clear, used when
